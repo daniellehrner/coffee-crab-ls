@@ -1,0 +1,11 @@
+{
+  "coffee-crab-ls": {
+    "command": "coffee-crab-ls",
+    "extensionToLanguage": {
+      ".java": "java"
+    },
+    "initializationOptions": {
+      "javac": { "maxHeap": "1g" }
+    }
+  }
+}

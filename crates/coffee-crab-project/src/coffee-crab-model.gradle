@@ -1,0 +1,97 @@
+// coffee-crab-ls project-model export. Each project registers its own `coffeeCrabModel` task (Gradle 9 forbids
+// resolving another project's configurations) and writes <outDir>/<project>.json.
+import groovy.json.JsonOutput
+
+def coffeeCrabOutDir = gradle.startParameter.projectProperties.get("coffeeCrab.outDir")
+
+allprojects { p ->
+  p.tasks.register("coffeeCrabModel") { t ->
+    t.notCompatibleWithConfigurationCache("coffee-crab-ls model export")
+    // ---- configuration time: capture everything we need ----
+    def projectPath = p.path
+    def model = [path: projectPath, name: p.name, dir: p.projectDir.absolutePath,
+                 buildDir: p.layout.buildDirectory.get().asFile.absolutePath,
+                 gradleVersion: p.gradle.gradleVersion, sourceSets: [], jars: []]
+    def lazy = []   // closures evaluated at execution time
+    def javaExt = p.extensions.findByType(JavaPluginExtension)
+    if (javaExt != null) {
+      def sourceSets = javaExt.sourceSets
+      sourceSets.each { ss ->
+        def m = [name: ss.name]
+        model.sourceSets << m
+        m.srcDirs = ss.java.srcDirs.collect { it.absolutePath }
+        m.resourceDirs = ss.resources.srcDirs.collect { it.absolutePath }
+        m.classesDirs = ss.output.classesDirs.files.collect { it.absolutePath }
+        m.resourcesOutDir = ss.output.resourcesDir?.absolutePath
+        def genDirs = []
+        try { genDirs = ss.output.generatedSourcesDirs.files.collect { it.absolutePath } } catch (ignored) {}
+        m.aptGeneratedDirs = genDirs
+        // tasks producing source dirs (code generators)
+        def producers = []
+        try {
+          producers = ss.java.buildDependencies.getDependencies(null).collect { it.path }
+        } catch (ignored) {}
+        m.sourceProducerTasks = producers
+        def compileTask = p.tasks.findByName(ss.compileJavaTaskName)
+        m.compileTask = compileTask?.path
+        def cp = ss.compileClasspath
+        def ap = ss.annotationProcessorPath
+        lazy << {
+          m.compileClasspath = cp.files.collect { it.absolutePath }
+          m.annotationProcessorPath = ap == null ? [] : ap.files.collect { it.absolutePath }
+          if (compileTask != null) {
+            def args = []
+            try { args = compileTask.options.allCompilerArgs.collect { it.toString() } } catch (ignored) {
+              args = compileTask.options.compilerArgs.collect { it.toString() }
+            }
+            m.compilerArgs = args
+            m.release = compileTask.options.release.getOrNull()
+            m.sourceCompatibility = compileTask.sourceCompatibility
+            m.generatedSourceOutputDir = compileTask.options.generatedSourceOutputDirectory.getOrNull()?.asFile?.absolutePath
+            try {
+              def jc = compileTask.javaCompiler.getOrNull()
+              if (jc != null) {
+                m.javaHome = jc.metadata.installationPath.asFile.absolutePath
+                m.languageVersion = jc.metadata.languageVersion.asInt()
+              }
+            } catch (e) { m.toolchainError = e.toString() }
+          }
+        }
+      }
+      // Jar tasks -> source sets they package (for legacy artifact configurations).
+      p.tasks.withType(org.gradle.api.tasks.bundling.Jar).each { jar ->
+        def j = [task: jar.path]
+        model.jars << j
+        def outputs = sourceSets.collectEntries { [(it.output): it.name] }
+        def compileTasks = sourceSets.collectEntries { [(it.compileJavaTaskName): it.name, (it.classesTaskName): it.name] }
+        lazy << {
+          j.archive = jar.archiveFile.get().asFile.absolutePath
+          def names = [] as Set
+          try {
+            def walk
+            walk = { spec ->
+              spec.sourcePaths.each { sp -> if (outputs.containsKey(sp)) names << outputs[sp] }
+              spec.children.each { walk(it) }
+            }
+            walk(jar.rootSpec)
+          } catch (ignored) {}
+          if (names.isEmpty()) {
+            try {
+              jar.source.buildDependencies.getDependencies(jar).each { dt ->
+                if (compileTasks.containsKey(dt.name)) names << compileTasks[dt.name]
+              }
+            } catch (ignored) {}
+          }
+          j.sourceSets = names as List
+        }
+      }
+    }
+    t.doLast {
+      lazy.each { it() }
+      def dir = new File(coffeeCrabOutDir)
+      dir.mkdirs()
+      def fname = projectPath == ":" ? "_root" : projectPath.substring(1).replace(':', '_')
+      new File(dir, fname + ".json").text = JsonOutput.toJson(model)
+    }
+  }
+}

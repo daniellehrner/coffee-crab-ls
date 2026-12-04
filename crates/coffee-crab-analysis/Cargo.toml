@@ -1,0 +1,22 @@
+[package]
+name = "coffee-crab-analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+coffee-crab-syntax.workspace = true
+coffee-crab-classfile.workspace = true
+coffee-crab-project.workspace = true
+tree-sitter.workspace = true
+anyhow.workspace = true
+rayon.workspace = true
+dashmap.workspace = true
+parking_lot.workspace = true
+rustc-hash.workspace = true
+smol_str.workspace = true
+xxhash-rust.workspace = true
+tracing.workspace = true
+ignore.workspace = true
+
+[dev-dependencies]

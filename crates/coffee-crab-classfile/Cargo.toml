@@ -1,0 +1,11 @@
+[package]
+name = "coffee-crab-classfile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+memmap2.workspace = true
+miniz_oxide.workspace = true
+anyhow.workspace = true
+rustc-hash.workspace = true

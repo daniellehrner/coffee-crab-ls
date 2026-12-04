@@ -1,0 +1,31 @@
+[package]
+name = "coffee-crab-ls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "coffee-crab-ls"
+path = "src/main.rs"
+
+[dependencies]
+coffee-crab-syntax.workspace = true
+coffee-crab-project.workspace = true
+coffee-crab-classfile.workspace = true
+coffee-crab-analysis.workspace = true
+coffee-crab-ide.workspace = true
+coffee-crab-javac.workspace = true
+tree-sitter.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+rayon.workspace = true
+ignore.workspace = true
+lsp-server.workspace = true
+lsp-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+rustc-hash.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
