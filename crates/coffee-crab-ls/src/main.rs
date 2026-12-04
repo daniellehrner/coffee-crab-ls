@@ -44,6 +44,20 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Compile source sets into the cache's class files, which javac diagnostics read
+    /// instead of the sources (the server does this in the background).
+    BuildClasses {
+        root: PathBuf,
+        /// Only this project's source sets and their dependencies (e.g. `:core`).
+        #[arg(long)]
+        module: Option<String>,
+        /// Only this file's source set and its dependencies.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Compile even what is up to date.
+        #[arg(long)]
+        force: bool,
+    },
     /// Report how many references resolve (and list the ones that do not).
     CheckResolution {
         root: PathBuf,
@@ -113,6 +127,7 @@ fn main() -> Result<()> {
         Cmd::Model { root, force, verbose } => cli::model(&root, force, verbose),
         Cmd::Index { root } => cli::index(&root),
         Cmd::Generate { root, force } => cli::generate(&root, force),
+        Cmd::BuildClasses { root, module, file, force } => cli::build_classes(&root, module.as_deref(), file.as_deref(), force),
         Cmd::CheckResolution { root, module, show } => cli::check_resolution(&root, module.as_deref(), show),
         Cmd::Query { root, location } => cli::query(&root, &location),
         Cmd::Ide { root, kind, arg } => cli::ide(&root, &kind, &arg),

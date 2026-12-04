@@ -535,3 +535,55 @@ class A {
     want.sort();
     assert_eq!(got, want);
 }
+
+/// javac checks read the project's compiled classes, except for sources edited since
+/// their build, which javac reads instead. Needs a JDK for release 25 (skipped without).
+#[test]
+fn javac_reads_compiled_classes_unless_the_source_is_newer() {
+    use coffee_crab_ide::classes;
+    use std::time::{Duration, SystemTime};
+    let f = fixture("
+//- p/Lib.java
+package p;
+public class Lib { public static int value() { return 1; } }
+//- p/Use.java
+package p;
+class Use { int x = Lib.value(); }
+");
+    if f.db.jdk.as_ref().is_none_or(|j| j.version < 25) {
+        eprintln!("skipped: no JDK 25");
+        return;
+    }
+    let model = &f.db.model;
+    let lib = f.root.join("src/main/java/p/Lib.java");
+    let user = f.root.join("src/main/java/p/Use.java");
+    let user_text = std::fs::read_to_string(&user).unwrap();
+    let cache = coffee_crab_project::cache_dir(&f.root);
+    let cfg = coffee_crab_ide::workspace::worker_config(&f.db, "256m").unwrap();
+    let mut worker = coffee_crab_javac::Worker::start(&cfg).unwrap();
+    let (id, _) = model.owner(&lib).unwrap();
+    assert!(classes::needs_build(model, &cache, id));
+    let before = SystemTime::now() - Duration::from_secs(3600);
+    for s in classes::closure(model, id) {
+        let rep = classes::build(model, &mut worker, &cache, s).unwrap();
+        assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+    }
+    assert!(!classes::needs_build(model, &cache, id));
+    let req = diagnostics::javac_request(&f.db, &user, &user_text, &[]).unwrap();
+    let dir = coffee_crab_project::ProjectModel::cache_classes_dir(&cache, model.source_set(id));
+    assert_eq!(req["classpath"][0].as_str(), Some(dir.to_str().unwrap()));
+    let errors = |worker: &mut coffee_crab_javac::Worker| -> Vec<String> {
+        let res = worker.request("diagnose", req.clone(), Duration::from_secs(120)).unwrap();
+        diagnostics::parse_javac(&res, &user_text).into_iter().filter(|d| d.severity == Severity::Error).map(|d| d.message).collect()
+    };
+    assert_eq!(errors(&mut worker), Vec::<String>::new());
+    // `value` renamed, but dated before the build: javac reads the (stale) class file
+    std::fs::write(&lib, "package p;\npublic class Lib { public static int renamed() { return 1; } }\n").unwrap();
+    std::fs::File::options().write(true).open(&lib).unwrap().set_modified(before).unwrap();
+    assert_eq!(errors(&mut worker), Vec::<String>::new());
+    // edited after the build: javac reads the source
+    std::fs::File::options().write(true).open(&lib).unwrap().set_modified(SystemTime::now()).unwrap();
+    let errs = errors(&mut worker);
+    assert!(errs.iter().any(|e| e.contains("cannot find symbol")), "{errs:?}");
+    worker.shutdown();
+}

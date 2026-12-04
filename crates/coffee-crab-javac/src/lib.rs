@@ -57,7 +57,13 @@ fn ensure_compiled(cfg: &WorkerConfig) -> Result<PathBuf> {
         bail!("compiling javac worker failed: {}", String::from_utf8_lossy(&out.stderr));
     }
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::rename(&tmp, &dir)?;
+    if let Err(e) = std::fs::rename(&tmp, &dir) {
+        // another process compiled it at the same time
+        let _ = std::fs::remove_dir_all(&tmp);
+        if !dir.join("CoffeeCrabWorker.class").is_file() {
+            return Err(e.into());
+        }
+    }
     Ok(dir)
 }
 

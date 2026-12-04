@@ -1,5 +1,6 @@
 //! IDE features on top of the analysis database.
 
+pub mod classes;
 pub mod diagnostics;
 pub mod generate;
 pub mod javadoc;

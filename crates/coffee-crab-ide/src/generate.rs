@@ -20,7 +20,7 @@ pub struct GenReport {
     pub dirs: Vec<PathBuf>,
 }
 
-fn java_files(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn java_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if !dir.is_dir() {
         return out;

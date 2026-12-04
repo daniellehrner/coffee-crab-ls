@@ -1,6 +1,6 @@
 // coffee-crab-ls javac worker: a long-lived helper JVM that runs javac on request.
 // Protocol: one JSON object per line on stdin, one JSON object per line on stdout.
-// Requests: {"id":N,"method":"ping|generate|diagnose|oracle|shutdown", ...}
+// Requests: {"id":N,"method":"ping|generate|compile|diagnose|oracle|shutdown", ...}
 import com.sun.source.tree.*;
 import com.sun.source.util.*;
 import com.sun.tools.javac.api.JavacTaskImpl;
@@ -11,6 +11,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.FileTime;
 import java.util.*;
 import javax.annotation.processing.Processor;
 import javax.lang.model.element.*;
@@ -44,6 +45,7 @@ public class CoffeeCrabWorker {
         switch (method) {
           case "ping" -> resp.put("result", "pong");
           case "generate" -> resp.put("result", generate(req));
+          case "compile" -> resp.put("result", compile(req));
           case "diagnose" -> resp.put("result", diagnose(req));
           case "oracle" -> resp.put("result", oracle(req));
           case "shutdown" -> {
@@ -215,6 +217,55 @@ public class CoffeeCrabWorker {
     result.put("errors", errs);
     fm.close();
     loader.close();
+    return result;
+  }
+
+  // ------------------------------------------------------------------ compile
+
+  /**
+   * Compiles a source set into class files (signatures for diagnose; no debug info, no
+   * annotation processing, nothing for the sourcepath classes it reads). Every class file
+   * gets the start time as its modification time, so a source edited since then is newer
+   * and javac prefers it over the class file.
+   */
+  static Object compile(Map<String, Object> req) throws Exception {
+    List<String> sources = strings(req, "sources");
+    Path outClass = Path.of((String) req.get("outClass"));
+    Files.createDirectories(outClass);
+    StandardJavaFileManager fm = COMPILER.getStandardFileManager(null, Locale.ROOT, StandardCharsets.UTF_8);
+    fm.setLocation(StandardLocation.CLASS_PATH, files(strings(req, "classpath")));
+    fm.setLocation(StandardLocation.SOURCE_PATH, files(strings(req, "sourcepath")));
+    fm.setLocation(StandardLocation.CLASS_OUTPUT, List.of(outClass.toFile()));
+    List<String> options = new ArrayList<>(List.of("-proc:none", "-implicit:none", "-nowarn", "-Xlint:none", "-g:none", "-Xmaxerrs", "100"));
+    Object release = req.get("release");
+    if (release != null) options.addAll(List.of("--release", release.toString()));
+    options.addAll(strings(req, "options"));
+    DiagnosticCollector<JavaFileObject> dc = new DiagnosticCollector<>();
+    JavaCompiler.CompilationTask task = COMPILER.getTask(null, fm, dc, options, null, fm.getJavaFileObjectsFromFiles(files(sources)));
+    long start = System.currentTimeMillis();
+    boolean ok = task.call();
+    fm.close();
+    long millis = System.currentTimeMillis() - start;
+    FileTime time = FileTime.fromMillis(start);
+    int[] classes = {0};
+    try (var walk = Files.walk(outClass)) {
+      walk.filter(f -> f.toString().endsWith(".class")).forEach(f -> {
+        try {
+          Files.setLastModifiedTime(f, time);
+          classes[0]++;
+        } catch (IOException e) {
+          // an unstamped class file only loses to its source more often
+        }
+      });
+    }
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("ok", ok);
+    result.put("millis", millis);
+    result.put("start", start);
+    result.put("classes", classes[0]);
+    List<Map<String, Object>> errs = new ArrayList<>();
+    for (Map<String, Object> d : diagnostics(dc)) if ("ERROR".equals(d.get("kind")) && errs.size() < 20) errs.add(d);
+    result.put("errors", errs);
     return result;
   }
 

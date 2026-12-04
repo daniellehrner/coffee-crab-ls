@@ -262,7 +262,9 @@ pub fn javac_request(db: &Db, path: &Path, text: &str, open: &[(PathBuf, Arc<str
             }
         }
     }
-    let classpath: Vec<&Path> = ss.jars.iter().map(|j| model.jars[j.0 as usize].path.as_path()).collect();
+    // compiled classes of the project, where built (javac prefers a source edited since)
+    let mut classpath = crate::classes::built_dirs(model, &coffee_crab_project::cache_dir(&model.root), &sets);
+    classpath.extend(ss.jars.iter().map(|j| model.jars[j.0 as usize].path.clone()));
     let mut files = vec![json!({ "path": path, "text": text })];
     for (p, t) in open {
         if p != path && model.owner(p).is_some_and(|(o, _)| sets.contains(&o)) {
@@ -281,7 +283,7 @@ pub fn javac_request(db: &Db, path: &Path, text: &str, open: &[(PathBuf, Arc<str
         "key": format!("diag:{}", ss.display()),
         "release": ss.release,
         "sourcepath": coffee_crab_javac::path_strings(sourcepath),
-        "classpath": coffee_crab_javac::path_strings(classpath),
+        "classpath": coffee_crab_javac::path_strings(classpath.iter().map(|p| p.as_path())),
         "files": files,
         "options": options,
     }))

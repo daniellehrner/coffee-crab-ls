@@ -232,6 +232,62 @@ pub fn generate(root: &Path, force: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn build_classes(root: &Path, module: Option<&str>, file: Option<&Path>, force: bool) -> Result<()> {
+    use coffee_crab_ide::classes;
+    let db = open_db(root)?;
+    let model = &db.model;
+    let mut wanted = Vec::new();
+    if let Some(f) = file {
+        let p = std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf());
+        let (id, _) = model.owner(&p).ok_or_else(|| anyhow::anyhow!("{} is not in a source set", f.display()))?;
+        wanted = classes::closure(model, id);
+    } else if let Some(m) = module {
+        for ss in model.source_sets.iter().filter(|s| s.project == m) {
+            wanted.extend(classes::closure(model, ss.id));
+        }
+        if wanted.is_empty() {
+            anyhow::bail!("no source sets in {m}");
+        }
+    }
+    let order: Vec<_> = model.topo_order().into_iter().filter(|id| file.is_none() && module.is_none() || wanted.contains(id)).collect();
+    let cache = coffee_crab_project::cache_dir(&model.root);
+    let cfg = coffee_crab_ide::workspace::worker_config(&db, "1g").ok_or_else(|| anyhow::anyhow!("no JDK found"))?;
+    let t0 = Instant::now();
+    let mut worker: Option<coffee_crab_javac::Worker> = None;
+    let (mut built, mut current, mut failed, mut files) = (0usize, 0usize, 0usize, 0usize);
+    for (i, id) in order.iter().enumerate() {
+        let name = model.source_set(*id).display();
+        if !force && !classes::needs_build(model, &cache, *id) {
+            current += 1;
+            continue;
+        }
+        let t = Instant::now();
+        let w = match &mut worker {
+            Some(w) => w,
+            None => worker.insert(coffee_crab_javac::Worker::start(&cfg)?),
+        };
+        match classes::build(model, w, &cache, *id) {
+            Ok(rep) => {
+                built += 1;
+                files += rep.files;
+                println!("[{}/{}] {name}: {} files, {} classes in {:?}, {} errors", i + 1, order.len(), rep.files, rep.classes, t.elapsed(), rep.errors.len());
+                for e in rep.errors.iter().take(5) {
+                    println!("    {e}");
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                println!("[{}/{}] {name}: failed: {e:#}", i + 1, order.len());
+            }
+        }
+    }
+    println!("compiled {built} source sets ({files} files), {current} up to date, {failed} failed in {:?}", t0.elapsed());
+    if let Some(w) = worker {
+        w.shutdown();
+    }
+    Ok(())
+}
+
 /// Compares Rust symbol resolution with javac's at every identifier javac attributes.
 pub fn oracle_diff(root: &Path, module: &str, source_set: Option<&str>, limit: usize, show: usize) -> Result<()> {
     use coffee_crab_analysis::body::Body;

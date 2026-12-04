@@ -21,19 +21,25 @@ file, and a type checker (overloads, generic inference, lambdas, method referenc
 that agrees with javac on 99.99 % of the 1.06M member references of the large project
 it was developed against. A small JVM worker runs only for what needs javac:
 compiler diagnostics and annotation processing (Immutables, Dagger). It starts on
-demand and stops when idle.
+demand and stops when idle. Its checks read the rest of the project from class files
+that a second worker compiles once, in the background.
 
 On a Gradle project with 4,900 source files (816K lines) and 290 library archives, on
 a 24-core laptop:
 
 | | |
 |---|---|
-| ready for navigation (model cached) | 1 to 2 s |
-| definition, hover | 1 to 20 ms |
-| references to a method with 327 uses | 100 to 200 ms |
+| first start (Gradle import, annotation processing, indexing) | about 90 s |
+| later starts, ready for navigation | about 1 s (indexing itself: 0.5 s) |
+| definition, hover | 1 to 20 ms at a new position, under 2 ms after that |
+| references to a method with 327 uses | about 100 ms |
 | incoming calls (242 callers) | about 40 ms |
-| javac diagnostics after an edit (warm) | 0.5 to 1.5 s |
-| server memory | about 250 MB, plus the javac worker while it runs (1 GB heap cap) |
+| workspace symbol search | 80 to 90 ms |
+| javac diagnostics after saving a file | 0.05 to 0.3 s, also for a 3,400-line file that uses most of the project |
+| javac diagnostics while typing | the same, after a 750 ms pause |
+| class files for javac, compiled once in the background | 16 s for the 47 source sets that the largest one depends on (2,700 files); 35 MB on disk for 58 source sets. Until they are there, a check takes up to 2 s (3 s for that 3,400-line file) |
+| server memory | 230 to 250 MB |
+| javac worker | about 1.2 GB resident (1 GB heap cap); its first check takes about a second longer, and it stops after 10 idle minutes. A second one runs while class files are compiled |
 
 ## Requirements
 
@@ -67,6 +73,12 @@ over stdio.
 3. **Index.** All sources are parsed in parallel into declaration summaries and an
    identifier index. Libraries are read lazily from their class files.
 4. **Requests** run on a thread pool against the shared index, with cancellation.
+5. **javac diagnostics.** The javac worker checks the open file, with the other open
+   files read from memory. It reads the rest of the project from class files, which a
+   second worker compiles into the cache for every source set a checked file depends
+   on: once, and again when files are added or deleted or more than 20 have changed.
+   javac reads a source instead of its class file when the source changed after the
+   compile.
 
 The cache lives in `$XDG_CACHE_HOME/coffee-crab-ls/` (default
 `~/.cache/coffee-crab-ls/`), one directory per project. Logs go to stderr; set the
@@ -156,6 +168,7 @@ for checking a project from the shell:
 | `coffee-crab-ls model <root> [--verbose]` | import (or show the cached) project model |
 | `coffee-crab-ls index <root>` | index all sources; timings and memory |
 | `coffee-crab-ls generate <root>` | run annotation processing into the cache |
+| `coffee-crab-ls build-classes <root> [--module :x \| --file f]` | compile source sets into the cache's class files (the server does this in the background) |
 | `coffee-crab-ls parse-check <root>` | files with syntax errors |
 | `coffee-crab-ls check-resolution <root> [--module :x]` | how many type and member references resolve |
 | `coffee-crab-ls oracle-diff <root> --module :x` | compare symbol resolution with javac, site by site |

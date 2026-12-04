@@ -115,9 +115,18 @@ impl ProjectModel {
 
     /// Directory where coffee-crab-ls writes annotation-processor output for a source set.
     pub fn cache_gen_dir(cache: &Path, ss: &SourceSet) -> PathBuf {
+        cache.join("gen").join(Self::cache_project_dir(ss)).join(&ss.name)
+    }
+
+    /// Directory of the class files coffee-crab-ls compiles for a source set (used by
+    /// javac diagnostics instead of re-reading the sources).
+    pub fn cache_classes_dir(cache: &Path, ss: &SourceSet) -> PathBuf {
+        cache.join("classes").join(Self::cache_project_dir(ss)).join(&ss.name)
+    }
+
+    fn cache_project_dir(ss: &SourceSet) -> String {
         let proj = ss.project.trim_start_matches(':').replace(':', "_");
-        let proj = if proj.is_empty() { "_root".to_string() } else { proj };
-        cache.join("gen").join(proj).join(&ss.name)
+        if proj.is_empty() { "_root".to_string() } else { proj }
     }
 
     /// Adds the cache's annotation-processing output directories as generated roots for every
